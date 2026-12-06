@@ -557,6 +557,91 @@ var import_promises = __toESM(require("node:fs/promises"), 1);
 var import_node_path = __toESM(require("node:path"), 1);
 
 // src/core/mcp-client.ts
+var MAX_MCP_RESPONSE_BYTES = 10 * 1024 * 1024;
+function isPrivateOrMetadataIp(host) {
+  const clean = host.replace(/^\[|\]$/g, "").toLowerCase();
+  if (!clean) return true;
+  if (clean === "localhost" || clean.endsWith(".localhost") || clean.endsWith(".local") || clean.endsWith(".internal") || clean === "metadata.google.internal" || clean === "metadata.goog") {
+    return true;
+  }
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(clean);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (clean.includes(":")) {
+    if (clean === "::" || clean === "::1") return true;
+    if (clean.startsWith("fe80:") || clean.startsWith("fc") || clean.startsWith("fd")) return true;
+    if (clean.startsWith("::ffff:")) {
+      const mapped = clean.slice("::ffff:".length);
+      if (isPrivateOrMetadataIp(mapped)) return true;
+      const hexMapped = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(mapped);
+      if (hexMapped) {
+        const hi = parseInt(hexMapped[1], 16);
+        const lo = parseInt(hexMapped[2], 16);
+        const dotted = `${hi >> 8 & 255}.${hi & 255}.${lo >> 8 & 255}.${lo & 255}`;
+        if (isPrivateOrMetadataIp(dotted)) return true;
+      }
+    }
+  }
+  return false;
+}
+function assertSafeRemoteMcpUrl(rawUrl, allowPrivate = false) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid MCP server URL: ${rawUrl}`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`Unsupported MCP URL protocol: ${parsed.protocol}`);
+  }
+  if (!allowPrivate && isPrivateOrMetadataIp(parsed.hostname)) {
+    throw new Error(`Blocked SSRF target host: ${parsed.hostname}`);
+  }
+  return parsed;
+}
+async function readTextWithLimit(res, maxBytes) {
+  const lenHdr = res.headers.get("content-length");
+  if (lenHdr && Number(lenHdr) > maxBytes) {
+    throw new Error(`MCP response exceeds ${maxBytes} bytes limit.`);
+  }
+  if (!res.body) {
+    const txt = await res.text();
+    if (new TextEncoder().encode(txt).byteLength > maxBytes) {
+      throw new Error(`MCP response exceeds ${maxBytes} bytes limit.`);
+    }
+    return txt;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => void 0);
+        throw new Error(`MCP response exceeds ${maxBytes} bytes limit.`);
+      }
+      chunks.push(value);
+    }
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(merged);
+}
 function parseJsonOrSse(bodyText, contentType) {
   const trimmed = bodyText.trim();
   if (!trimmed) return {};
@@ -600,14 +685,16 @@ async function postJsonRpc(url, body, headers, sessionId, timeoutMs) {
       throw new Error(`HTTP ${res.status} from MCP server: ${errText.slice(0, 200)}`);
     }
     const nextSession = res.headers.get("Mcp-Session-Id") ?? res.headers.get("mcp-session-id") ?? sessionId;
-    const text = await res.text();
+    const text = await readTextWithLimit(res, MAX_MCP_RESPONSE_BYTES);
     const payload = text.trim() ? parseJsonOrSse(text, res.headers.get("content-type")) : {};
     return { payload, sessionId: nextSession };
   } finally {
     clearTimeout(timer);
   }
 }
-async function fetchRemoteMcpTools(url, headers = {}, timeoutMs = 15e3) {
+async function fetchRemoteMcpTools(url, headers = {}, timeoutMs = 15e3, options) {
+  const allowPrivate = options?.allowPrivate ?? (typeof process !== "undefined" && process.env?.MCP_SENTINEL_ALLOW_PRIVATE === "1");
+  assertSafeRemoteMcpUrl(url, allowPrivate);
   let sessionId;
   try {
     const initRes = await postJsonRpc(

@@ -4,6 +4,14 @@
   "main": "src/worker/index.ts",
   "compatibility_date": "2025-04-01",
   "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "routes": [
+    {
+      "pattern": "rugpull.bigde.live",
+      "zone_name": "bigde.live",
+      "custom_domain": true
+    }
+  ],
   "triggers": {
     "crons": ["0 * * * *"]
   },

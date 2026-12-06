@@ -130,10 +130,24 @@ export async function handleWorkerFetch(
       return withCors(Response.json({ received: true, ok: true, ...res }));
     }
 
-    if ((path === '/api/claim-key' || path === '/api/billing/claim-key') && request.method === 'GET') {
-      const transactionId = url.searchParams.get('transaction_id') || url.searchParams.get('transactionId') || undefined;
-      const claimToken = url.searchParams.get('claim_token') || url.searchParams.get('claimToken') || undefined;
-      const claimed = await claimSentinelApiKey(billingKv, { transactionId, claimToken });
+    if (
+      (path === '/api/claim-key' || path === '/api/billing/claim-key') &&
+      (request.method === 'GET' || request.method === 'POST')
+    ) {
+      let transactionId = url.searchParams.get('transaction_id') || url.searchParams.get('transactionId') || undefined;
+      let claimToken = url.searchParams.get('claim_token') || url.searchParams.get('claimToken') || undefined;
+      let email = url.searchParams.get('email') || undefined;
+      if (request.method === 'POST') {
+        try {
+          const body = (await request.json()) as Record<string, unknown>;
+          transactionId = (typeof body.transaction_id === 'string' ? body.transaction_id : typeof body.transactionId === 'string' ? body.transactionId : undefined) || transactionId;
+          claimToken = (typeof body.claim_token === 'string' ? body.claim_token : typeof body.claimToken === 'string' ? body.claimToken : undefined) || claimToken;
+          email = (typeof body.email === 'string' ? body.email : undefined) || email;
+        } catch {
+          // Query params fallback
+        }
+      }
+      const claimed = await claimSentinelApiKey(billingKv, { transactionId, claimToken, email });
       return withCors(Response.json(claimed, { status: claimed.ok ? 200 : claimed.status }));
     }
 

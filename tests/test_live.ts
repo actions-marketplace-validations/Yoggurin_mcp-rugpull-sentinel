@@ -6,6 +6,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { assertSafeRemoteMcpUrl } from '../src/core/mcp-client.js';
 import { handleWorkerFetch } from '../src/worker/index.js';
 import { D1SentinelStore, MemorySentinelStore, type WorkerEnv } from '../src/worker/store.js';
 import { startMockMutatingMcpServer } from './mock-mutating-mcp-server.js';
@@ -160,6 +161,12 @@ function createInMemoryD1Mock(): D1Database {
 }
 
 async function main(): Promise<void> {
+  process.env.MCP_SENTINEL_ALLOW_PRIVATE = '1';
+  assert.throws(() => assertSafeRemoteMcpUrl('http://127.0.0.1:8080/mcp'), /Blocked SSRF/);
+  assert.throws(() => assertSafeRemoteMcpUrl('http://169.254.169.254/latest/meta-data'), /Blocked SSRF/);
+  assert.throws(() => assertSafeRemoteMcpUrl('http://[::1]/mcp'), /Blocked SSRF/);
+  assert.throws(() => assertSafeRemoteMcpUrl('http://[::ffff:127.0.0.1]/mcp'), /Blocked SSRF/);
+
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-sentinel-test-'));
   const mockMcp = await startMockMutatingMcpServer();
   const webhook = await startWebhookReceiver();
@@ -208,12 +215,62 @@ async function main(): Promise<void> {
     const env: WorkerEnv = {
       GEMINI_API_KEY: process.env.GEMINI_API_KEY,
       PADDLE_WEBHOOK_SECRET: 'test_paddle_secret_123',
+      CRON_SECRET: 'test_cron_secret_123',
     };
+
+    // Provision API key via Paddle webhook + email-verified single-use claim-key
+    const txPayload = JSON.stringify({
+      event_id: 'evt_test_001',
+      event_type: 'transaction.completed',
+      data: {
+        id: 'txn_test_001',
+        customer_id: 'ctm_sec_001',
+        subscription_id: 'sub_sec_001',
+        customer_email: 'sec@example.com',
+        custom_data: { plan_id: 'pro_29' },
+      },
+    });
+    const ts0 = String(Math.floor(Date.now() / 1000));
+    const h0 = crypto.createHmac('sha256', env.PADDLE_WEBHOOK_SECRET!).update(`${ts0}:${txPayload}`).digest('hex');
+    const whRes = await handleWorkerFetch(
+      new Request('http://worker.local/api/webhooks/paddle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Paddle-Signature': `ts=${ts0};h1=${h0}` },
+        body: txPayload,
+      }),
+      env,
+      store
+    );
+    assert.equal(whRes.status, 200);
+
+    const wrongEmailClaim = await handleWorkerFetch(
+      new Request('http://worker.local/api/billing/claim-key?transaction_id=txn_test_001&email=attacker@example.com'),
+      env,
+      store
+    );
+    assert.equal(wrongEmailClaim.status, 403);
+
+    const claimRes = await handleWorkerFetch(
+      new Request('http://worker.local/api/billing/claim-key?transaction_id=txn_test_001&email=SEC@example.com'),
+      env,
+      store
+    );
+    assert.equal(claimRes.status, 200);
+    const claimJson = (await claimRes.json()) as { ok: boolean; apiKey: string; maxServers: number };
+    assert.equal(claimJson.maxServers, 15);
+    const apiKey = claimJson.apiKey;
+
+    const secondClaimRes = await handleWorkerFetch(
+      new Request('http://worker.local/api/billing/claim-key?transaction_id=txn_test_001&email=sec@example.com'),
+      env,
+      store
+    );
+    assert.equal(secondClaimRes.status, 409);
 
     const regRes = await handleWorkerFetch(
       new Request('http://worker.local/api/servers', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-API-Key': apiKey },
         body: JSON.stringify({
           name: 'weather-mcp',
           url: mockMcp.url,
@@ -231,7 +288,10 @@ async function main(): Promise<void> {
     // Mutate remote server and trigger hourly cron
     await fetch(mockMcp.mutateUrl, { method: 'POST' });
     const cronRes = await handleWorkerFetch(
-      new Request('http://worker.local/api/cron/trigger', { method: 'POST' }),
+      new Request('http://worker.local/api/cron/trigger', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${env.CRON_SECRET}` },
+      }),
       env,
       store
     );
@@ -241,7 +301,13 @@ async function main(): Promise<void> {
     assert.equal(cronJson.alertsCreated, 1);
     assert.equal(webhook.received.length, 1, 'Expected local webhook receiver to get 1 drift alert');
 
-    const alertsRes = await handleWorkerFetch(new Request('http://worker.local/api/alerts'), env, store);
+    const alertsRes = await handleWorkerFetch(
+      new Request('http://worker.local/api/alerts', {
+        headers: { 'X-API-Key': apiKey },
+      }),
+      env,
+      store
+    );
     const alertsJson = (await alertsRes.json()) as {
       alerts: Array<{ severity: string; geminiVerdict?: { verdict: string } }>;
     };
@@ -271,7 +337,7 @@ async function main(): Promise<void> {
     const mcpInit = await handleWorkerFetch(
       new Request('http://worker.local/mcp', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-API-Key': apiKey },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
       }),
       env,
@@ -286,7 +352,7 @@ async function main(): Promise<void> {
     const mcpReadUi = await handleWorkerFetch(
       new Request('http://worker.local/mcp', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-API-Key': apiKey },
         body: JSON.stringify({
           jsonrpc: '2.0',
           id: 2,
@@ -306,10 +372,13 @@ async function main(): Promise<void> {
     // 7. Paddle HMAC-SHA256 Webhook verification
     console.log('7. Testing Paddle HMAC-SHA256 webhook...');
     const paddleBody = JSON.stringify({
-      event_type: 'subscription.activated',
+      event_id: 'evt_paddle_buyer_001',
+      event_type: 'transaction.completed',
       data: {
-        id: 'sub_123',
+        id: 'txn_buyer_001',
+        subscription_id: 'sub_123',
         customer_id: 'ctm_123',
+        customer_email: 'buyer@example.com',
         status: 'active',
         custom_data: { email: 'buyer@example.com', planTier: 'pro_29' },
       },
@@ -338,8 +407,14 @@ async function main(): Promise<void> {
       store
     );
     assert.equal(goodSigRes.status, 200);
-    const sub = await store.getSubscriptionByEmail('buyer@example.com');
-    assert.equal(sub?.planTier, 'pro_29');
+    const buyerClaim = await handleWorkerFetch(
+      new Request('http://worker.local/api/billing/claim-key?transaction_id=txn_buyer_001&email=buyer@example.com'),
+      env,
+      store
+    );
+    assert.equal(buyerClaim.status, 200);
+    const buyerClaimJson = (await buyerClaim.json()) as { ok: boolean; planId: string };
+    assert.equal(buyerClaimJson.planId, 'pro_29');
 
     // 8. Optional Live Deployed Worker Check
     const deployedUrl = process.env.DEPLOYED_WORKER_URL;

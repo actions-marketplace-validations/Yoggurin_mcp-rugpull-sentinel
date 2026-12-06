@@ -18,6 +18,7 @@ export interface SentinelSubscriptionRecord {
   lastTransactionId?: string;
   email?: string;
   claimToken: string;
+  claimedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -56,19 +57,19 @@ export function timingSafeMatch(a: string, b: string): boolean {
 export function resolvePlanFromPaddleEvent(
   data: Record<string, unknown>,
   env: Record<string, string | undefined>
-): { planId: SentinelPlanId; maxServers: number | null } {
+): { planId: SentinelPlanId; maxServers: number } {
   const custom = (data.custom_data as Record<string, unknown> | undefined) ?? {};
-  const customPlan = String(custom.plan_id ?? '').trim().toLowerCase();
-  if (customPlan === 'team_59' || customPlan === 'team') return { planId: 'team_59', maxServers: null };
-  if (customPlan === 'pro_29' || customPlan === 'pro') return { planId: 'pro_29', maxServers: 10 };
+  const customPlan = String(custom.plan_id ?? custom.planTier ?? '').trim().toLowerCase();
+  if (customPlan === 'team_59' || customPlan === 'team') return { planId: 'team_59', maxServers: 100 };
+  if (customPlan === 'pro_29' || customPlan === 'pro') return { planId: 'pro_29', maxServers: 15 };
 
   const items = Array.isArray(data.items) ? (data.items as Array<Record<string, unknown>>) : [];
   const priceObj = (items[0]?.price as Record<string, unknown> | undefined) ?? {};
   const priceId = String(priceObj.id ?? items[0]?.price_id ?? '').trim();
   if (priceId && env.PADDLE_PRICE_TEAM_59 && priceId === env.PADDLE_PRICE_TEAM_59.trim()) {
-    return { planId: 'team_59', maxServers: null };
+    return { planId: 'team_59', maxServers: 100 };
   }
-  return { planId: 'pro_29', maxServers: 10 };
+  return { planId: 'pro_29', maxServers: 15 };
 }
 
 function normalizeStatus(raw: unknown): SubscriptionStatus {
@@ -117,9 +118,10 @@ export async function authorizeSentinelWebhook(
     if (valid) return { ok: true, status: 200, reason: 'Verified via Paddle-Signature' };
   }
   if (env.HUB_FORWARD_SECRET) {
-    const fwd = (request.headers.get('X-Hub-Forward-Secret') || '').trim();
-    if (timingSafeMatch(fwd, env.HUB_FORWARD_SECRET.trim())) {
-      return { ok: true, status: 200, reason: 'Verified via X-Hub-Forward-Secret' };
+    const hubSig = request.headers.get('X-Hub-Signature') || request.headers.get('x-hub-signature');
+    const validHub = await verifyPaddleSignature(rawBody, hubSig, env.HUB_FORWARD_SECRET.trim());
+    if (validHub) {
+      return { ok: true, status: 200, reason: 'Verified via X-Hub-Signature' };
     }
   }
   return { ok: false, status: 401, reason: 'Invalid Paddle signature' };
@@ -240,11 +242,16 @@ export async function processSentinelPaddleWebhook(
 
 export async function claimSentinelApiKey(
   kv: BillingKvStore,
-  params: { transactionId?: string; claimToken?: string }
-): Promise<{ ok: true; apiKey: string; planId: SentinelPlanId; status: SubscriptionStatus; maxServers: number | null } | { ok: false; status: 400 | 404; error: string }> {
+  params: { transactionId?: string; claimToken?: string; email?: string }
+): Promise<
+  | { ok: true; apiKey: string; planId: SentinelPlanId; status: SubscriptionStatus; maxServers: number | null }
+  | { ok: false; status: 400 | 403 | 404 | 409; error: string }
+> {
   const txId = (params.transactionId || '').trim();
   const claimToken = (params.claimToken || '').trim();
+  const email = (params.email || '').trim().toLowerCase();
   if (!txId && !claimToken) return { ok: false, status: 400, error: 'Missing transaction_id or claim_token.' };
+  if (!email) return { ok: false, status: 400, error: 'Purchaser email is required to claim an API key.' };
 
   let key = txId ? await kv.get(`tx:${txId}:apikey`) : null;
   if (!key && claimToken) key = await kv.get(`claim:${claimToken}:apikey`);
@@ -253,15 +260,23 @@ export async function claimSentinelApiKey(
   const raw = await kv.get(`apikey:${key}`);
   if (!raw) return { ok: false, status: 404, error: 'Subscription record not found.' };
   const rec = JSON.parse(raw) as SentinelSubscriptionRecord;
+  if (!rec.email || rec.email.trim().toLowerCase() !== email) {
+    return { ok: false, status: 403, error: 'Email does not match purchaser email.' };
+  }
+  if (rec.claimedAt) {
+    return { ok: false, status: 409, error: 'API key has already been claimed.' };
+  }
+  const now = new Date().toISOString();
+  rec.claimedAt = now;
+  rec.updatedAt = now;
+  await kv.put(`apikey:${rec.apiKey}`, JSON.stringify(rec));
   return { ok: true, apiKey: rec.apiKey, planId: rec.planId, status: rec.status, maxServers: rec.maxServers };
 }
 
-export function extractClientApiKey(request: Request, url: URL): string {
+export function extractClientApiKey(request: Request, _url?: URL): string {
   const auth = (request.headers.get('Authorization') || '').trim();
   if (/^Bearer\s+/i.test(auth)) return auth.replace(/^Bearer\s+/i, '').trim();
-  const hdr = (request.headers.get('X-API-Key') || '').trim();
-  if (hdr) return hdr;
-  return (url.searchParams.get('api_key') || url.searchParams.get('key') || '').trim();
+  return (request.headers.get('X-API-Key') || '').trim();
 }
 
 export async function validateSentinelApiKey(
