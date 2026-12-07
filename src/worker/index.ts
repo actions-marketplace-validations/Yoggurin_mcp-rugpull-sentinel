@@ -114,6 +114,58 @@ export async function handleWorkerFetch(
       );
     }
 
+    if (path === '/api/paddle/checkout' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as { planId?: string; email?: string };
+      const planKey = body.planId === 'team_59' ? 'team_59' : 'pro_29';
+      const plan = PADDLE_PLANS[planKey];
+      const envRec = env as unknown as Record<string, string | undefined>;
+      const environment = resolvePaddleEnvironment(envRec);
+      const priceId = (planKey === 'team_59' ? env.PADDLE_PRICE_TEAM_59 : env.PADDLE_PRICE_PRO_29) || '';
+      const clientToken = (env.PADDLE_CLIENT_TOKEN || '').trim();
+      const apiKey = (envRec.PADDLE_API_KEY || '').trim();
+      const apiBase = environment === 'production' ? 'https://api.paddle.com' : 'https://sandbox-api.paddle.com';
+      const checkoutHost = environment === 'production' ? 'https://checkout.paddle.com' : 'https://sandbox-checkout.paddle.com';
+      let transactionId: string | null = null;
+      let checkoutUrl = priceId ? `${checkoutHost}/checkout/custom?price_id=${encodeURIComponent(priceId)}` : 'https://bigde.live/pricing';
+
+      if (apiKey && priceId) {
+        try {
+          const resp = await fetch(`${apiBase}/transactions`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              items: [{ price_id: priceId, quantity: 1 }],
+              custom_data: { planTier: planKey },
+              customer: body.email ? { email: body.email } : undefined,
+            }),
+          });
+          if (resp.ok) {
+            const json = (await resp.json()) as { data?: { id?: string; checkout?: { url?: string } } };
+            transactionId = json.data?.id ?? null;
+            if (json.data?.checkout?.url) {
+              checkoutUrl = json.data.checkout.url;
+            }
+          }
+        } catch {
+          // Fallback to custom checkout URL
+        }
+      }
+
+      return withCors(
+        Response.json({
+          environment,
+          plan,
+          priceId: priceId || null,
+          clientToken,
+          transactionId,
+          checkoutUrl,
+        })
+      );
+    }
+
     if (path === '/api/webhooks/paddle' && request.method === 'POST') {
       const rawBody = await request.text();
       const whAuth = await authorizeSentinelWebhook(rawBody, request, env);

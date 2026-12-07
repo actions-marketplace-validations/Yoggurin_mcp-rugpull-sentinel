@@ -259,9 +259,37 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('btn-close-modal').addEventListener('click', () => modal.classList.add('hidden'));
 
   document.querySelectorAll('.btn-checkout').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const planKey = btn.dataset.plan;
       const plan = billingConfig?.plans?.[planKey];
+      try {
+        const data = await fetchJson('/api/paddle/checkout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ planId: planKey }),
+        });
+        if (window.Paddle && data.clientToken && data.transactionId) {
+          if (data.environment === 'sandbox') {
+            window.Paddle.Environment.set('sandbox');
+          }
+          window.Paddle.Initialize({
+            token: data.clientToken,
+            eventCallback: (ev) => {
+              if (ev.name === 'checkout.error' && data.checkoutUrl) {
+                window.location.href = data.checkoutUrl;
+              }
+            },
+          });
+          window.Paddle.Checkout.open({ transactionId: data.transactionId });
+          return;
+        }
+        if (data.checkoutUrl) {
+          window.location.href = data.checkoutUrl;
+          return;
+        }
+      } catch {
+        // Fallback below
+      }
       if (billingConfig?.clientToken && plan?.priceId && window.Paddle) {
         window.Paddle.Checkout.open({
           items: [{ priceId: plan.priceId, quantity: 1 }],
