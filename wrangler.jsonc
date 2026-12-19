@@ -24,11 +24,6 @@
   "assets": {
     "directory": "./web",
     "binding": "ASSETS",
-    "run_worker_first": [
-      "/health",
-      "/api/*",
-      "/mcp",
-      "/mcp-app.html"
-    ]
+    "run_worker_first": true
   }
 }

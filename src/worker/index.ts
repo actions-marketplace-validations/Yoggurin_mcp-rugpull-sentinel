@@ -370,9 +370,28 @@ export async function handleWorkerFetch(
   }
 }
 
+function withSecurityHeaders(resp: Response, pathname: string): Response {
+  const headers = new Headers(resp.headers);
+  if (!headers.has('Strict-Transport-Security')) {
+    headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  if (!headers.has('X-Content-Type-Options')) {
+    headers.set('X-Content-Type-Options', 'nosniff');
+  }
+  if (!headers.has('Referrer-Policy')) {
+    headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  }
+  const csp = headers.get('Content-Security-Policy') || '';
+  if (!headers.has('X-Frame-Options') && !csp.includes('frame-ancestors') && pathname !== '/mcp-app.html') {
+    headers.set('X-Frame-Options', 'SAMEORIGIN');
+  }
+  return new Response(resp.body, { status: resp.status, statusText: resp.statusText, headers });
+}
+
 export default {
   async fetch(request: Request, env: WorkerEnv, _ctx: ExecutionContext): Promise<Response> {
-    return handleWorkerFetch(request, env);
+    const pathname = new URL(request.url).pathname;
+    return withSecurityHeaders(await handleWorkerFetch(request, env), pathname);
   },
 
   async scheduled(_controller: ScheduledController, env: WorkerEnv, ctx: ExecutionContext): Promise<void> {
