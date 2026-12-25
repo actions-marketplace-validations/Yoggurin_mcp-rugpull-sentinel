@@ -1,0 +1,9 @@
+# MCP Rug-Pull Sentinel (https://rugpull.bigde.live)
+> Open-source CI/CD GitHub Action & Streamable HTTP MCP App that audits MCP tool definitions, pins SHA-256 hashes in mcp-lock.json, and blocks tool-poisoning or post-install rug-pull drift.
+> Operated by BIGDE (https://bigde.live). Support: support@bigde.live
+
+## Endpoints & Repositories
+- Web Dashboard & API Key Portal: https://rugpull.bigde.live/
+- Streamable HTTP MCP Endpoint (Bearer API Key): https://rugpull.bigde.live/mcp
+- GitHub Repository: https://github.com/Yoggurin/mcp-rugpull-sentinel
+- GitHub Marketplace Action: https://github.com/marketplace/actions/mcp-rug-pull-sentinel
