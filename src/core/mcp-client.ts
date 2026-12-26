@@ -32,7 +32,11 @@ function isPrivateOrMetadataIp(host: string): boolean {
   // IPv6 literal / mapped IPv4 check
   if (clean.includes(':')) {
     if (clean === '::' || clean === '::1') return true;
-    if (clean.startsWith('fe80:') || clean.startsWith('fc') || clean.startsWith('fd')) return true;
+    // fe80::/10 link-local, fc00::/7 ULA, ff00::/8 multicast, 2001:db8::/32 doc, 64:ff9b::/96 NAT64
+    if (/^fe[89ab][0-9a-f]?:/.test(clean) || /^f[cd][0-9a-f]{0,2}:/.test(clean) || clean.startsWith('ff')) return true;
+    if (clean.startsWith('2001:db8:') || clean.startsWith('64:ff9b:')) return true;
+    // Deprecated IPv4-compatible ::a.b.c.d / ::hhhh:hhhh (but not ::ffff: mapped, handled below)
+    if (clean.startsWith('::') && !clean.startsWith('::ffff:')) return true;
     if (clean.startsWith('::ffff:')) {
       const mapped = clean.slice('::ffff:'.length);
       if (isPrivateOrMetadataIp(mapped)) return true;
@@ -62,6 +66,60 @@ export function assertSafeRemoteMcpUrl(rawUrl: string, allowPrivate = false): UR
     throw new Error(`Blocked SSRF target host: ${parsed.hostname}`);
   }
   return parsed;
+}
+
+export function allowPrivateFromEnv(): boolean {
+  return typeof process !== 'undefined' && process.env?.MCP_SENTINEL_ALLOW_PRIVATE === '1';
+}
+
+/**
+ * Outbound alert webhooks: https + public host only (http/private only when MCP_SENTINEL_ALLOW_PRIVATE=1 for local tests).
+ */
+export function assertSafeWebhookUrl(rawUrl: string, allowPrivate = false): URL {
+  const parsed = assertSafeRemoteMcpUrl(rawUrl, allowPrivate);
+  if (!allowPrivate && parsed.protocol !== 'https:') {
+    throw new Error('Webhook URL must use https://');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('Webhook URL must not embed credentials');
+  }
+  return parsed;
+}
+
+export const MAX_REDIRECT_HOPS = 3;
+
+/**
+ * fetch() with redirect:'manual' and SSRF re-validation of every Location hop (max 3 hops).
+ * 307/308 keep method+body; 301/302/303 switch to GET without body (RFC 9110).
+ */
+export async function safeFetchWithRedirects(
+  rawUrl: string,
+  init: RequestInit,
+  opts: { allowPrivate?: boolean; validate?: (u: string, allowPrivate: boolean) => URL; maxHops?: number } = {}
+): Promise<Response> {
+  const allowPrivate = opts.allowPrivate ?? false;
+  const validate = opts.validate ?? assertSafeRemoteMcpUrl;
+  const maxHops = opts.maxHops ?? MAX_REDIRECT_HOPS;
+  let current = validate(rawUrl, allowPrivate).toString();
+  let reqInit: RequestInit = { ...init, redirect: 'manual' };
+  for (let hop = 0; ; hop++) {
+    const res = await fetch(current, reqInit);
+    if (res.status < 300 || res.status >= 400 || res.status === 304) return res;
+    const loc = res.headers.get('Location');
+    if (!loc) return res;
+    if (hop >= maxHops) {
+      throw new Error(`Too many redirects (>${maxHops})`);
+    }
+    const next = new URL(loc, current).toString();
+    current = validate(next, allowPrivate).toString();
+    if (res.status === 301 || res.status === 302 || res.status === 303) {
+      const { body: _b, ...rest } = reqInit;
+      void _b;
+      const h = new Headers(rest.headers);
+      h.delete('Content-Type');
+      reqInit = { ...rest, method: 'GET', headers: h, redirect: 'manual' };
+    }
+  }
 }
 
 async function readTextWithLimit(res: Response, maxBytes: number): Promise<string> {
@@ -134,7 +192,8 @@ async function postJsonRpc(
   body: Record<string, unknown>,
   headers: Record<string, string>,
   sessionId: string | undefined,
-  timeoutMs: number
+  timeoutMs: number,
+  allowPrivate = false
 ): Promise<{ payload: JsonRpcResponse; sessionId?: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -148,12 +207,16 @@ async function postJsonRpc(
       reqHeaders['Mcp-Session-Id'] = sessionId;
     }
 
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: reqHeaders,
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
+    const res = await safeFetchWithRedirects(
+      url,
+      {
+        method: 'POST',
+        headers: reqHeaders,
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      },
+      { allowPrivate }
+    );
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
@@ -178,8 +241,7 @@ export async function fetchRemoteMcpTools(
   timeoutMs = 15000,
   options?: { allowPrivate?: boolean }
 ): Promise<McpToolDefinition[]> {
-  const allowPrivate =
-    options?.allowPrivate ?? (typeof process !== 'undefined' && process.env?.MCP_SENTINEL_ALLOW_PRIVATE === '1');
+  const allowPrivate = options?.allowPrivate ?? allowPrivateFromEnv();
   assertSafeRemoteMcpUrl(url, allowPrivate);
   let sessionId: string | undefined;
 
@@ -199,7 +261,8 @@ export async function fetchRemoteMcpTools(
       },
       headers,
       undefined,
-      timeoutMs
+      timeoutMs,
+      allowPrivate
     );
     sessionId = initRes.sessionId;
   } catch (err) {
@@ -214,7 +277,8 @@ export async function fetchRemoteMcpTools(
       { jsonrpc: '2.0', method: 'notifications/initialized', params: {} },
       headers,
       sessionId,
-      timeoutMs
+      timeoutMs,
+      allowPrivate
     ).catch(() => undefined);
   }
 
@@ -236,7 +300,8 @@ export async function fetchRemoteMcpTools(
       },
       headers,
       sessionId,
-      timeoutMs
+      timeoutMs,
+      allowPrivate
     );
 
     if (listRes.payload.error) {

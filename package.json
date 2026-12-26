@@ -9,6 +9,7 @@
     "build:action": "esbuild src/action/index.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/action/index.cjs",
     "build": "npm run build:ts && npm run build:action",
     "dev": "wrangler dev",
+    "test": "tsx --test tests/security.test.ts",
     "test:live": "tsx tests/test_live.ts",
     "deploy:cf": "wrangler deploy"
   },

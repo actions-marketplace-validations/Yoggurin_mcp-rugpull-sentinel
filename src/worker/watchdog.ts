@@ -16,12 +16,77 @@ export interface WatchdogCheckResult {
   error?: string;
 }
 
+/**
+ * Per-invocation outbound budget. Cloudflare Workers allow 50 subrequests per invocation (Free) — an hourly cron
+ * that called Gemini + N webhooks for every drift of every server could blow past it and die mid-run.
+ */
+export interface WatchdogBudget {
+  /** Remaining external subrequests (fetch) for this invocation. */
+  subrequests: number;
+  /** Remaining Gemini forensic calls for this invocation (deterministic verdict when exhausted). */
+  geminiCalls: number;
+}
+
+export const WATCHDOG_SUBREQUEST_BUDGET = 40; // keep 10 of the 50 as headroom
+export const WATCHDOG_GEMINI_PER_TICK = 5;
+export const WATCHDOG_MAX_SERVERS_PER_TICK = 8;
+const COST_PER_SERVER_FETCH = 4; // initialize + initialized + tools/list (+1 redirect/page headroom)
+
+export function createWatchdogBudget(overrides: Partial<WatchdogBudget> = {}): WatchdogBudget {
+  return { subrequests: WATCHDOG_SUBREQUEST_BUDGET, geminiCalls: WATCHDOG_GEMINI_PER_TICK, ...overrides };
+}
+
+const SEVERITY_RANK: Record<string, number> = { critical: 4, high: 3, medium: 2, low: 1, none: 0 };
+
+function alertTargets(server: MonitoredServer, env: WorkerEnv): string[] {
+  return Array.from(
+    new Set(
+      [server.webhookUrl, env.ALERT_WEBHOOK_URL, env.SLACK_WEBHOOK_URL, env.DISCORD_WEBHOOK_URL]
+        .map((u) => u?.trim())
+        .filter((u): u is string => Boolean(u))
+    )
+  );
+}
+
+async function verdictWithinBudget(
+  drift: Parameters<typeof analyzeDriftWithGemini>[0],
+  env: WorkerEnv,
+  budget: WatchdogBudget
+) {
+  if (env.GEMINI_API_KEY && budget.geminiCalls > 0 && budget.subrequests > 0) {
+    budget.geminiCalls--;
+    budget.subrequests--;
+    return analyzeDriftWithGemini(drift, env.GEMINI_API_KEY, env.GEMINI_MODEL);
+  }
+  // Deterministic offline verdict (no subrequest)
+  return analyzeDriftWithGemini(drift, undefined, env.GEMINI_MODEL);
+}
+
+/** One digest webhook per server per check (highest severity alert + count), instead of one per drift. */
+async function dispatchDigest(
+  alerts: DriftAlertRecord[],
+  server: MonitoredServer,
+  env: WorkerEnv,
+  budget: WatchdogBudget
+): Promise<void> {
+  if (alerts.length === 0) return;
+  const targets = alertTargets(server, env);
+  if (targets.length === 0) return;
+  const affordable = targets.slice(0, Math.max(0, budget.subrequests));
+  if (affordable.length === 0) return;
+  budget.subrequests -= affordable.length;
+  const top = [...alerts].sort((a, b) => (SEVERITY_RANK[b.severity] ?? 0) - (SEVERITY_RANK[a.severity] ?? 0))[0];
+  await dispatchAlertWebhooks(top, affordable, { extraCount: alerts.length - 1 });
+}
+
 export async function checkMonitoredServer(
   server: MonitoredServer,
   store: SentinelStore,
-  env: WorkerEnv
+  env: WorkerEnv,
+  budget: WatchdogBudget = createWatchdogBudget()
 ): Promise<WatchdogCheckResult> {
   const now = new Date().toISOString();
+  const newAlerts: DriftAlertRecord[] = [];
   let headers: Record<string, string> = {};
   if (server.headersJson) {
     try {
@@ -32,6 +97,7 @@ export async function checkMonitoredServer(
   }
 
   try {
+    budget.subrequests -= COST_PER_SERVER_FETCH;
     const tools = await fetchRemoteMcpTools(server.url, headers);
     const { serverSha256, toolsMap } = await hashServerTools(tools);
     const baseline = await store.getLatestSnapshot(server.id);
@@ -56,7 +122,7 @@ export async function checkMonitoredServer(
             diffLines: [],
             findings: scan.findings,
           };
-          const geminiVerdict = await analyzeDriftWithGemini(driftEvent, env.GEMINI_API_KEY, env.GEMINI_MODEL);
+          const geminiVerdict = await verdictWithinBudget(driftEvent, env, budget);
           const alert: DriftAlertRecord = {
             id: `alert_${crypto.randomUUID()}`,
             serverId: server.id,
@@ -72,12 +138,7 @@ export async function checkMonitoredServer(
             createdAt: now,
           };
           await store.saveAlert(alert);
-          await dispatchAlertWebhooks(alert, [
-            server.webhookUrl,
-            env.ALERT_WEBHOOK_URL,
-            env.SLACK_WEBHOOK_URL,
-            env.DISCORD_WEBHOOK_URL,
-          ]);
+          newAlerts.push(alert);
           alertsCreated++;
         }
       }
@@ -120,7 +181,7 @@ export async function checkMonitoredServer(
       if (report.drifts.length > 0) {
         nextStatus = report.injectionDetected ? 'poisoned' : 'drift_detected';
         for (const drift of report.drifts) {
-          const geminiVerdict = await analyzeDriftWithGemini(drift, env.GEMINI_API_KEY, env.GEMINI_MODEL);
+          const geminiVerdict = await verdictWithinBudget(drift, env, budget);
           const alert: DriftAlertRecord = {
             id: `alert_${crypto.randomUUID()}`,
             serverId: server.id,
@@ -137,12 +198,7 @@ export async function checkMonitoredServer(
             createdAt: now,
           };
           await store.saveAlert(alert);
-          await dispatchAlertWebhooks(alert, [
-            server.webhookUrl,
-            env.ALERT_WEBHOOK_URL,
-            env.SLACK_WEBHOOK_URL,
-            env.DISCORD_WEBHOOK_URL,
-          ]);
+          newAlerts.push(alert);
           alertsCreated++;
         }
       }
@@ -154,6 +210,8 @@ export async function checkMonitoredServer(
       lastStatus: nextStatus,
       lastServerSha256: serverSha256,
     });
+
+    await dispatchDigest(newAlerts, server, env, budget);
 
     return {
       serverId: server.id,
@@ -181,17 +239,23 @@ export async function checkMonitoredServer(
 
 export async function runHourlyWatchdog(
   store: SentinelStore,
-  env: WorkerEnv
-): Promise<{ checked: number; alertsCreated: number; results: WatchdogCheckResult[] }> {
-  const servers = (await store.listServers()).filter((s) => s.enabled);
+  env: WorkerEnv,
+  budget: WatchdogBudget = createWatchdogBudget(),
+  maxServers = WATCHDOG_MAX_SERVERS_PER_TICK
+): Promise<{ checked: number; deferred: number; alertsCreated: number; results: WatchdogCheckResult[] }> {
+  // Oldest-checked first: servers not reached in this tick are picked first in the next one (round-robin).
+  const servers = (await store.listServers())
+    .filter((s) => s.enabled)
+    .sort((a, b) => (a.lastCheckedAt ?? '').localeCompare(b.lastCheckedAt ?? ''));
   const results: WatchdogCheckResult[] = [];
   let alertsCreated = 0;
 
   for (const s of servers) {
-    const res = await checkMonitoredServer(s, store, env);
+    if (results.length >= maxServers || budget.subrequests < COST_PER_SERVER_FETCH) break;
+    const res = await checkMonitoredServer(s, store, env, budget);
     alertsCreated += res.alertsCreated;
     results.push(res);
   }
 
-  return { checked: servers.length, alertsCreated, results };
+  return { checked: results.length, deferred: servers.length - results.length, alertsCreated, results };
 }

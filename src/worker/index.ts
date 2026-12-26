@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { buildLockfile, compareAgainstLockfile } from '../core/diff.js';
 import { analyzeDriftWithGemini } from '../core/gemini-analyzer.js';
-import { fetchRemoteMcpTools } from '../core/mcp-client.js';
+import { allowPrivateFromEnv, assertSafeRemoteMcpUrl, assertSafeWebhookUrl, fetchRemoteMcpTools } from '../core/mcp-client.js';
 import type { McpLockfile, McpToolDefinition, MonitoredServer } from '../core/types.js';
 import {
   authorizeSentinelWebhook,
@@ -24,9 +24,23 @@ const CreateServerSchema = z.object({
   url: z.string().url(),
   ownerEmail: z.string().email().default('security@example.com'),
   planTier: z.enum(['free', 'pro_29', 'team_59']).default('pro_29'),
-  webhookUrl: z.string().url().optional().or(z.literal('')),
+  webhookUrl: z
+    .string()
+    .url()
+    .refine((u) => isSafeWebhookUrl(u), { message: 'webhookUrl must be a public https:// URL (private, loopback, link-local and metadata hosts are blocked).' })
+    .optional()
+    .or(z.literal('')),
   headers: z.record(z.string()).optional(),
 });
+
+function isSafeWebhookUrl(u: string): boolean {
+  try {
+    assertSafeWebhookUrl(u, allowPrivateFromEnv());
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const InlineAuditSchema = z.object({
   serverName: z.string().default('demo-mcp'),
@@ -444,6 +458,11 @@ export async function handleWorkerFetch(
       if (!parsed.success) {
         return withCors(Response.json({ ok: false, error: parsed.error.flatten() }, { status: 400 }));
       }
+      try {
+        assertSafeRemoteMcpUrl(parsed.data.url, allowPrivateFromEnv());
+      } catch (err) {
+        return withCors(Response.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, { status: 400 }));
+      }
       const owned = (await store.listServers()).filter((s) => s.ownerEmail === auth.tenantOwner);
       if (auth.record.maxServers !== null && owned.length >= auth.record.maxServers) {
         return withCors(
@@ -557,6 +576,11 @@ export async function handleWorkerFetch(
         return withCors(Response.json({ ok: false, error: parsed.error.flatten() }, { status: 400 }));
       }
       const { serverName, url: remoteUrl, lockfile, headers } = parsed.data;
+      try {
+        assertSafeRemoteMcpUrl(remoteUrl, allowPrivateFromEnv());
+      } catch (err) {
+        return withCors(Response.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, { status: 400 }));
+      }
       const tools = await fetchRemoteMcpTools(remoteUrl, headers ?? {});
       const generatedLockfile = await buildLockfile({
         [serverName]: { serverName, transport: 'http', endpoint: remoteUrl, tools },
