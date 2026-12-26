@@ -17,12 +17,26 @@
         <p class="subtitle">Deterministic SHA-256 <code>mcp-lock.json</code> CI Gate + Hourly Cloudflare Watchdog</p>
       </div>
     </div>
-    <div class="status-pills" id="status-pills">
+    <div class="status-pills" id="status-pills" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <input id="sentinel-api-key" type="password" placeholder="X-API-Key (optional: 3 free/day)" style="padding:5px 9px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;font-size:12px;width:195px;" />
+      <button id="btn-save-sentinel-key" class="btn secondary" type="button" style="padding:5px 10px;font-size:12px;">Save Key</button>
       <span class="pill" id="pill-health">Connecting...</span>
       <span class="pill" id="pill-cron">Cron: 0 * * * *</span>
       <a class="pill link" href="/mcp-app.html" target="_blank" rel="noopener">Open MCP App UI ↗</a>
     </div>
   </header>
+
+  <div class="ide-integration-bar" style="background:#0f172a;border-bottom:1px solid #1e293b;padding:8px 16px;font-size:12.5px;">
+    <div style="max-width:1180px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+      <strong style="color:#93c5fd;">⚡ 1-Click IDE &amp; Agent Integration:</strong>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+        <a href="cursor://anysphere.cursor-deeplink/mcp/install?name=mcp-rugpull-sentinel&amp;config=eyJ1cmwiOiJodHRwczovL3J1Z3B1bGwuYmlnZGUubGl2ZS9tY3AifQ==" style="padding:4px 10px;border-radius:6px;background:#1e293b;border:1px solid #334155;color:#f8fafc;text-decoration:none;font-weight:600;">Install in Cursor</a>
+        <a href="vscode:mcp/install?%7B%22name%22%3A%22mcp-rugpull-sentinel%22%2C%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Frugpull.bigde.live%2Fmcp%22%7D" style="padding:4px 10px;border-radius:6px;background:#1e293b;border:1px solid #334155;color:#f8fafc;text-decoration:none;font-weight:600;">Install in VS Code</a>
+        <a href="/openapi.json" target="_blank" rel="noopener" style="padding:4px 10px;border-radius:6px;background:#172554;border:1px solid #1d4ed8;color:#bfdbfe;text-decoration:none;">OpenAPI 3.1 (<code>/openapi.json</code>)</a>
+        <a href="/.well-known/mcp.json" target="_blank" rel="noopener" style="color:#94a3b8;text-decoration:none;"><code>/.well-known/mcp.json</code></a>
+      </div>
+    </div>
+  </div>
 
   <main class="container">
     <!-- Hero / Lab -->

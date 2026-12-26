@@ -30,6 +30,7 @@ const SAMPLE_POISONED_TOOLS = [
 
 let latestLockfile = null;
 let billingConfig = null;
+let sentinelApiKey = localStorage.getItem('sentinel_api_key') || '';
 
 function esc(str) {
   return String(str ?? '')
@@ -38,10 +39,20 @@ function esc(str) {
     .replace(/>/g, '&gt;');
 }
 
-async function fetchJson(url, opts) {
-  const res = await fetch(url, opts);
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+async function fetchJson(url, opts = {}) {
+  const headers = new Headers(opts.headers || {});
+  const keyInput = document.getElementById('sentinel-api-key');
+  const activeKey = (keyInput ? keyInput.value : sentinelApiKey || '').trim();
+  if (activeKey && !headers.has('X-API-Key') && !headers.has('Authorization')) {
+    headers.set('X-API-Key', activeKey);
+  }
+  const res = await fetch(url, { ...opts, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || `HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
   return data;
 }
 
@@ -144,7 +155,12 @@ async function refreshServers() {
       )
       .join('');
   } catch (err) {
-    list.innerHTML = `<p class="muted">Error loading servers: ${esc(err.message)}</p>`;
+    if (err.status === 401) {
+      list.innerHTML =
+        '<p class="muted">Enter your Watchdog <code>X-API-Key</code> in the top bar (or subscribe to Pro/Team below) to register and monitor hourly MCP endpoints. Try the interactive Rug-Pull Lab above free (3 demos/day).</p>';
+      return;
+    }
+    list.innerHTML = `<p class="muted">Unable to load servers: ${esc(err.message)}</p>`;
   }
 }
 
@@ -172,7 +188,12 @@ async function refreshAlerts() {
       )
       .join('');
   } catch (err) {
-    list.innerHTML = `<p class="muted">Error loading alerts: ${esc(err.message)}</p>`;
+    if (err.status === 401) {
+      list.innerHTML =
+        '<p class="muted">Connect an active Watchdog <code>X-API-Key</code> above to view live hourly SHA-256 drift &amp; poisoning alerts.</p>';
+      return;
+    }
+    list.innerHTML = `<p class="muted">Unable to load alerts: ${esc(err.message)}</p>`;
   }
 }
 
@@ -192,21 +213,43 @@ window.__ackAlert = async (id) => {
 };
 
 document.addEventListener('DOMContentLoaded', () => {
+  const keyInput = document.getElementById('sentinel-api-key');
+  if (keyInput && sentinelApiKey) keyInput.value = sentinelApiKey;
+  document.getElementById('btn-save-sentinel-key')?.addEventListener('click', async () => {
+    sentinelApiKey = (keyInput?.value || '').trim();
+    if (sentinelApiKey) localStorage.setItem('sentinel_api_key', sentinelApiKey);
+    else localStorage.removeItem('sentinel_api_key');
+    const btn = document.getElementById('btn-save-sentinel-key');
+    if (btn) {
+      btn.textContent = 'Saved!';
+      setTimeout(() => { btn.textContent = 'Save Key'; }, 1200);
+    }
+    await Promise.all([refreshServers(), refreshAlerts()]);
+  });
+
   loadHealthAndBilling();
   refreshServers();
   refreshAlerts();
 
   document.getElementById('btn-simulate-rugpull').addEventListener('click', async () => {
-    const data = await fetchJson('/api/audit/inline', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        serverName: 'weather-mcp',
-        baselineTools: SAMPLE_BASELINE_TOOLS,
-        currentTools: SAMPLE_POISONED_TOOLS,
-      }),
-    });
-    renderLabResult(data);
+    try {
+      const data = await fetchJson('/api/audit/inline', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          serverName: 'weather-mcp',
+          baselineTools: SAMPLE_BASELINE_TOOLS,
+          currentTools: SAMPLE_POISONED_TOOLS,
+        }),
+      });
+      renderLabResult(data);
+    } catch (err) {
+      const box = document.getElementById('lab-results');
+      box.classList.remove('hidden');
+      const verdictBox = document.getElementById('lab-verdict-box');
+      verdictBox.className = 'verdict-box';
+      verdictBox.innerHTML = `<strong>Notice:</strong> ${esc(err.message)}`;
+    }
   });
 
   document.getElementById('btn-scan-remote').addEventListener('click', async () => {
