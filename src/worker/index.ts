@@ -12,7 +12,7 @@ import {
   validateSentinelApiKey,
 } from './kv-billing.js';
 import { buildMcpAppHtml } from './mcp-app-ui.js';
-import { handleMcpRequest } from './mcp-server.js';
+import { handleMcpRequest, MCP_TOOLS } from './mcp-server.js';
 import { PADDLE_PLANS, resolvePaddleEnvironment } from './paddle.js';
 import { createStore, MemorySentinelStore, type SentinelStore, type WorkerEnv } from './store.js';
 import { checkMonitoredServer, runHourlyWatchdog } from './watchdog.js';
@@ -49,12 +49,227 @@ function corsHeaders(): Record<string, string> {
   };
 }
 
-function withCors(res: Response): Response {
+function withCors(res: Response, extraHeaders: Record<string, string> = {}): Response {
   const headers = new Headers(res.headers);
   for (const [k, v] of Object.entries(corsHeaders())) {
     headers.set(k, v);
   }
+  for (const [k, v] of Object.entries(extraHeaders)) {
+    headers.set(k, v);
+  }
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
+const DEMO_DAILY_LIMIT = 3;
+
+async function authorizeSentinelDemoOrKey(
+  request: Request,
+  url: URL,
+  kv: ReturnType<typeof getSentinelBillingKv>
+): Promise<{ ok: true; mode: 'apikey' | 'demo'; remaining?: number } | { ok: false; status: number; error: string }> {
+  const apiKey = extractClientApiKey(request, url);
+  if (apiKey) {
+    const auth = await validateSentinelApiKey(apiKey, kv);
+    if (!auth.ok) return { ok: false, status: auth.status, error: auth.error };
+    return { ok: true, mode: 'apikey' };
+  }
+  const ip =
+    (request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || 'local')
+      .split(',')[0]
+      .trim() || 'local';
+  const day = new Date().toISOString().slice(0, 10);
+  const demoKey = `demo:${day}:${ip}`;
+  const used = Number((await kv.get(demoKey)) ?? '0');
+  if (used >= DEMO_DAILY_LIMIT) {
+    return {
+      ok: false,
+      status: 429,
+      error: `Free interactive demo limit reached (${DEMO_DAILY_LIMIT}/day). Subscribe to Pro/Team or enter your X-API-Key.`,
+    };
+  }
+  const next = used + 1;
+  await kv.put(demoKey, String(next), { expirationTtl: 86400 });
+  return { ok: true, mode: 'demo', remaining: Math.max(0, DEMO_DAILY_LIMIT - next) };
+}
+
+function buildSentinelDiscoveryResponse(path: string, origin: string): Response | null {
+  if (path === '/.well-known/agent-trust.json') {
+    return withCors(
+      Response.json({
+        schema_version: '1.0',
+        authority: 'https://agenttrustlabs.com',
+        mcp_endpoint: `${origin}/mcp`,
+        operator: 'BIGDE',
+        service: 'mcp-rugpull-sentinel',
+        version: '1.0.0',
+        frameworks: ['AIUC-1', 'EU-AI-ACT-ART12', 'EU-AI-ACT-ART50', 'MCP-SEC'],
+        discovery: {
+          mcp: `${origin}/.well-known/mcp.json`,
+          agent_card: `${origin}/.well-known/agent-card.json`,
+          oauth_protected_resource: `${origin}/.well-known/oauth-protected-resource`,
+          openapi: `${origin}/openapi.json`,
+        },
+      })
+    );
+  }
+  if (path === '/.well-known/mcp.json') {
+    return withCors(
+      Response.json({
+        name: 'mcp-rugpull-sentinel',
+        version: '1.0.0',
+        endpoint: `${origin}/mcp`,
+        transport: 'streamable-http',
+        protocolVersion: '2025-11-25',
+        authentication: {
+          type: 'bearer',
+          header: 'X-API-Key',
+          resourceMetadata: `${origin}/.well-known/oauth-protected-resource`,
+        },
+        tools: MCP_TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+      })
+    );
+  }
+  if (path === '/.well-known/agent-card.json') {
+    return withCors(
+      Response.json({
+        name: 'MCP Rug-Pull Sentinel',
+        description:
+          'Deterministic SHA-256 mcp-lock.json CI gate and hourly Cloudflare Workers watchdog for detecting MCP tool mutations and schema poisoning.',
+        url: origin,
+        version: '1.0.0',
+        provider: { organization: 'BIGDE', url: 'https://bigde.live' },
+        capabilities: { streaming: false, pushNotifications: true, mcpAppsUi: true },
+        defaultInputModes: ['application/json'],
+        defaultOutputModes: ['application/json', 'text/html'],
+        skills: [
+          {
+            id: 'mcp-lockfile-audit',
+            name: 'MCP Lockfile & Drift Verification',
+            description: 'Generates and verifies deterministic SHA-256 mcp-lock.json baselines against remote MCP endpoints.',
+            tags: ['mcp', 'security', 'rug-pull', 'sha256'],
+          },
+          {
+            id: 'mcp-schema-forensics',
+            name: 'Static & AI Tool Mutation Forensics',
+            description: 'Audits MCP tool definitions for covert mutations and produces forensic verdicts.',
+            tags: ['forensics', 'audit', 'watchdog'],
+          },
+        ],
+      })
+    );
+  }
+  if (path === '/.well-known/oauth-protected-resource') {
+    return withCors(
+      Response.json({
+        resource: `${origin}/mcp`,
+        bearer_methods_supported: ['header'],
+        resource_documentation: `${origin}/openapi.json`,
+      })
+    );
+  }
+  if (path === '/openapi.json') {
+    return withCors(
+      Response.json({
+        openapi: '3.1.0',
+        info: {
+          title: 'MCP Rug-Pull Sentinel API',
+          version: '1.0.0',
+          description:
+            'Deterministic SHA-256 mcp-lock.json auditing, remote MCP endpoint scanning, and hourly drift watchdog API.',
+        },
+        servers: [{ url: origin }],
+        components: {
+          securitySchemes: {
+            ApiKeyAuth: { type: 'apiKey', in: 'header', name: 'X-API-Key' },
+          },
+        },
+        paths: {
+          '/health': {
+            get: {
+              operationId: 'getHealth',
+              summary: 'Worker health and storage backend status',
+              responses: { '200': { description: 'Healthy' } },
+            },
+          },
+          '/api/audit/inline': {
+            post: {
+              operationId: 'auditInlineTools',
+              summary: 'Compare baseline MCP tools against current tools for drift and poisoning (3 free demos/day)',
+              requestBody: {
+                required: true,
+                content: {
+                  'application/json': {
+                    schema: {
+                      type: 'object',
+                      required: ['baselineTools', 'currentTools'],
+                      properties: {
+                        serverName: { type: 'string' },
+                        baselineTools: { type: 'array', items: { type: 'object' } },
+                        currentTools: { type: 'array', items: { type: 'object' } },
+                      },
+                    },
+                  },
+                },
+              },
+              responses: {
+                '200': { description: 'Deterministic lockfile and diff forensic report' },
+                '429': { description: 'Free demo limit reached' },
+              },
+            },
+          },
+          '/api/audit/remote': {
+            post: {
+              operationId: 'auditRemoteMcp',
+              summary: 'Scan a public remote MCP Streamable HTTP endpoint (3 free demos/day, SSRF-protected)',
+              requestBody: {
+                required: true,
+                content: {
+                  'application/json': {
+                    schema: {
+                      type: 'object',
+                      required: ['url'],
+                      properties: {
+                        serverName: { type: 'string' },
+                        url: { type: 'string', format: 'uri' },
+                        lockfile: { type: 'object' },
+                      },
+                    },
+                  },
+                },
+              },
+              responses: {
+                '200': { description: 'Remote MCP lockfile and security scan report' },
+                '429': { description: 'Free demo limit reached' },
+              },
+            },
+          },
+          '/api/servers': {
+            get: {
+              operationId: 'listMonitoredServers',
+              summary: 'List hourly monitored MCP endpoints for authenticated tenant',
+              security: [{ ApiKeyAuth: [] }],
+              responses: { '200': { description: 'Monitored servers' }, '401': { description: 'API Key required' } },
+            },
+            post: {
+              operationId: 'registerMonitoredServer',
+              summary: 'Pin baseline and register remote MCP endpoint for hourly cron monitoring',
+              security: [{ ApiKeyAuth: [] }],
+              responses: { '201': { description: 'Server pinned and monitored' } },
+            },
+          },
+          '/api/alerts': {
+            get: {
+              operationId: 'listDriftAlerts',
+              summary: 'List SHA-256 drift and tool mutation alerts for authenticated tenant',
+              security: [{ ApiKeyAuth: [] }],
+              responses: { '200': { description: 'Drift alerts' }, '401': { description: 'API Key required' } },
+            },
+          },
+        },
+      })
+    );
+  }
+  return null;
 }
 
 export async function handleWorkerFetch(
@@ -72,6 +287,11 @@ export async function handleWorkerFetch(
   const billingKv = getSentinelBillingKv(env.SENTINEL_KV);
 
   try {
+    if (request.method === 'GET') {
+      const discovery = buildSentinelDiscoveryResponse(path, url.origin);
+      if (discovery) return discovery;
+    }
+
     if (path === '/health') {
       return withCors(
         Response.json({
@@ -88,7 +308,14 @@ export async function handleWorkerFetch(
 
     if (path === '/mcp') {
       const auth = await validateSentinelApiKey(extractClientApiKey(request, url), billingKv);
-      if (!auth.ok) return withCors(Response.json({ ok: false, error: auth.error }, { status: auth.status }));
+      if (!auth.ok) {
+        return withCors(
+          Response.json({ ok: false, error: auth.error }, { status: auth.status }),
+          auth.status === 401
+            ? { 'WWW-Authenticate': `Bearer resource_metadata="${url.origin}/.well-known/oauth-protected-resource"` }
+            : {}
+        );
+      }
       return withCors(await handleMcpRequest(request, env));
     }
 
@@ -295,7 +522,7 @@ export async function handleWorkerFetch(
     }
 
     if (path === '/api/audit/inline' && request.method === 'POST') {
-      const auth = await validateSentinelApiKey(extractClientApiKey(request, url), billingKv);
+      const auth = await authorizeSentinelDemoOrKey(request, url, billingKv);
       if (!auth.ok) return withCors(Response.json({ ok: false, error: auth.error }, { status: auth.status }));
       const parsed = InlineAuditSchema.safeParse(await request.json());
       if (!parsed.success) {
@@ -323,7 +550,7 @@ export async function handleWorkerFetch(
     }
 
     if (path === '/api/audit/remote' && request.method === 'POST') {
-      const auth = await validateSentinelApiKey(extractClientApiKey(request, url), billingKv);
+      const auth = await authorizeSentinelDemoOrKey(request, url, billingKv);
       if (!auth.ok) return withCors(Response.json({ ok: false, error: auth.error }, { status: auth.status }));
       const parsed = RemoteAuditSchema.safeParse(await request.json());
       if (!parsed.success) {

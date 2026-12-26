@@ -13,11 +13,11 @@ interface JsonRpcRequest {
   params?: Record<string, unknown>;
 }
 
-const MCP_TOOLS = [
+export const MCP_TOOLS = [
   {
     name: 'audit_mcp_server',
     description:
-      'Connects to a remote MCP server URL, fetches tools/list, scans for hidden prompt injection / tool poisoning, and optionally compares against a pinned mcp-lock.json.',
+      'Connects to a remote MCP server URL, fetches tools/list, runs static security analysis on tool schemas, and optionally compares against a pinned mcp-lock.json.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -66,7 +66,8 @@ const MCP_TOOLS = [
   },
   {
     name: 'analyze_tool_poisoning',
-    description: 'Statically scans one or more MCP tool definitions for hidden XML tags, SSH/env exfiltration, invisible Unicode, or side-channel schema parameters.',
+    description:
+      'Statically audits MCP tool definitions for imperative tag injection, sensitive path references, zero-width Unicode characters, or unexpected schema parameters.',
     inputSchema: {
       type: 'object',
       properties: {
