@@ -3,7 +3,61 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MCP Rug-Pull Sentinel — Anti-Poisoning CI Gate &amp; Hourly Watchdog</title>
+  <title>MCP Server Security Scanner &amp; Tool-Poisoning CI Gate | Rug-Pull Sentinel</title>
+  <meta name="description" content="Deterministic SHA-256 mcp-lock.json CI gate and hourly Cloudflare Workers watchdog to block MCP tool-poisoning, silent schema rug-pulls, hidden prompt injections, and zero-width steganography." />
+  <link rel="canonical" href="https://rugpull.bigde.live/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="MCP Server Security Scanner &amp; Tool-Poisoning CI Gate | Rug-Pull Sentinel" />
+  <meta property="og:description" content="Scan remote /mcp servers, pin deterministic SHA-256 mcp-lock.json baselines in GitHub Actions CI, and receive hourly drift &amp; tool-poisoning alerts." />
+  <meta property="og:url" content="https://rugpull.bigde.live/" />
+  <script type="application/ld+json">{
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "MCP Rug-Pull Sentinel",
+        "url": "https://rugpull.bigde.live/",
+        "applicationCategory": "SecurityApplication",
+        "operatingSystem": "Web, GitHub Actions, MCP (VS Code, Claude, Cursor)",
+        "description": "Deterministic SHA-256 mcp-lock.json CI gate and hourly Cloudflare Workers watchdog against MCP server tool-poisoning and post-install schema rug-pulls.",
+        "publisher": { "@type": "Organization", "name": "BIGDE", "url": "https://bigde.live/" },
+        "offers": [
+          { "@type": "Offer", "name": "Open-Source GitHub Action", "price": "0.00", "priceCurrency": "EUR", "url": "https://rugpull.bigde.live/" },
+          { "@type": "Offer", "name": "Pro Watchdog", "price": "29.00", "priceCurrency": "EUR", "url": "https://rugpull.bigde.live/" },
+          { "@type": "Offer", "name": "Team Watchdog", "price": "59.00", "priceCurrency": "EUR", "url": "https://rugpull.bigde.live/" }
+        ]
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "What is an MCP rug-pull or tool-poisoning attack?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "An MCP rug-pull occurs when a remote MCP server passes initial review with benign tool descriptions, then silently mutates its tools/list schema or injects hidden instructions (such as SSH key exfiltration, covert sidenote parameters, or zero-width Unicode steganography) after installation."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How does mcp-lock.json block poisoned MCP updates in GitHub Actions?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Rug-Pull Sentinel canonicalizes every MCP tool name, description, and JSON Schema into deterministic SHA-256 digests stored in mcp-lock.json, failing pull requests and alerting your security team whenever an unapproved schema drift or injection pattern appears."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does Rug-Pull Sentinel monitor remote production /mcp endpoints continuously?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Beyond the free GitHub Action CI gate, the managed Cloudflare Workers cron watchdog polls pinned remote /mcp endpoints every hour and dispatches Slack, Discord, email, or webhook alerts on SHA-256 drift."
+            }
+          }
+        ]
+      }
+    ]
+  }</script>
   <link rel="stylesheet" href="/styles.css" />
   <script src="https://cdn.paddle.com/paddle/v2/paddle.js" defer></script>
   <script src="/app.js" defer></script>
@@ -190,6 +244,19 @@ jobs:
     <a href="https://bigde.live/privacy" target="_blank" rel="noopener" style="color:#cbd5e1;">Privacy Notice</a> &middot;
     <a href="https://bigde.live/legal#refunds" target="_blank" rel="noopener" style="color:#cbd5e1;">Refund Policy</a> &middot;
     <a href="https://support.bigde.live/support" target="_blank" rel="noopener" style="color:#cbd5e1;">Support</a>
+    <nav aria-label="BIGDE Compliance &amp; Agent Security Ecosystem" style="max-width:1100px;margin:12px auto 0;padding-top:10px;border-top:1px solid #1e293b;font-size:11.5px;line-height:1.8;color:#94a3b8;">
+      <strong style="color:#cbd5e1;">BIGDE Compliance &amp; Agent Security Ecosystem:</strong>
+      <a href="https://bigde.live/" style="color:#cbd5e1;">EU GPSR &amp; DPP</a> &middot;
+      <a href="https://bigde.live/guides" style="color:#cbd5e1;">EU Compliance Guides</a> &middot;
+      <a href="https://agenttrustlabs.com/" style="color:#cbd5e1;">MCP Trust Center</a> &middot;
+      <a href="https://eaa.bigde.live/" style="color:#cbd5e1;">EAA Accessibility Scanner</a> &middot;
+      <a href="https://cra.bigde.live/" style="color:#cbd5e1;">EU CRA SBOM</a> &middot;
+      <a href="https://safeguard.bigde.live/" style="color:#cbd5e1;">Odoo MCP Firewall</a> &middot;
+      <a href="https://rugpull.bigde.live/" style="color:#cbd5e1;">MCP Rug-Pull Sentinel</a> &middot;
+      <a href="https://duty.bigde.live/" style="color:#cbd5e1;">US Section 232 &amp; CAPE</a> &middot;
+      <a href="https://customs.bigde.live/" style="color:#cbd5e1;">Customs XML Bridge</a> &middot;
+      <a href="https://withdrawal.bigde.live/" style="color:#cbd5e1;">EU Withdrawal Shield</a>
+    </nav>
   </footer>
 </body>
 </html>
