@@ -1,6 +1,14 @@
 # MCP Rug-Pull Sentinel (`mcp-rugpull-sentinel`)
 
+[![AgentTrustLabs Verified](https://agenttrustlabs.com/api/v1/badge/rugpull-bigde-live-mcp.svg)](https://agenttrustlabs.com/verify/rugpull-bigde-live-mcp)
+[![Live Scanner](https://img.shields.io/badge/Live_Scanner-rugpull.bigde.live-0f172a)](https://rugpull.bigde.live)
+[![MCP Trust Registry](https://img.shields.io/badge/Registry-AgentTrustLabs_(667%2B_Servers)-10b981)](https://agenttrustlabs.com)
+
 **Anti-Tool-Poisoning & Anti-Rug-Pull Security Suite for Model Context Protocol (MCP) Servers.**
+
+- **Live MCP Scanner & Hourly Watchdog SaaS:** [https://rugpull.bigde.live](https://rugpull.bigde.live)
+- **Independent Cryptographic Audit (Grade A):** [https://agenttrustlabs.com/verify/rugpull-bigde-live-mcp](https://agenttrustlabs.com/verify/rugpull-bigde-live-mcp)
+- **Public MCP Trust Registry (667+ Audited Servers):** [https://agenttrustlabs.com](https://agenttrustlabs.com)
 
 Protects AI agents (Claude, Cursor, VS Code, Antigravity, Windsurf) from delayed `tools/list` mutations and hidden prompt-injection attacks using:
 1. **GitHub Marketplace Action (`action.yml`)**: Audits `mcp_config.json` / `.mcp.json`, pins deterministic SHA-256 hashes in `mcp-lock.json`, and blocks CI/PR merges on hidden prompt injections or schema drift.
