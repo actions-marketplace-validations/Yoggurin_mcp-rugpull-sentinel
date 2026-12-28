@@ -19,7 +19,7 @@ Protects AI agents (Claude, Cursor, VS Code, Antigravity, Windsurf) from delayed
 ## Quickstart: GitHub Action
 
 ```yaml
-- uses: Yoggurin/mcp-rugpull-sentinel@v1
+- uses: bigde-live/mcp-rugpull-sentinel@v1
   with:
     config-path: .mcp.json
     lockfile-path: mcp-lock.json

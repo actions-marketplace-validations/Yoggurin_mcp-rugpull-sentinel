@@ -1,6 +1,6 @@
 name: 'MCP Rug-Pull Sentinel'
 description: 'Audit MCP configs, pin SHA-256 hashes in mcp-lock.json, and block CI/PRs on MCP tool poisoning or rug-pull drift.'
-author: 'Yoggurin'
+author: 'BIGDE (AgentTrustLabs)'
 branding:
   icon: 'shield'
   color: 'red'

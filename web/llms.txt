@@ -5,5 +5,5 @@
 ## Endpoints & Repositories
 - Web Dashboard & API Key Portal: https://rugpull.bigde.live/
 - Streamable HTTP MCP Endpoint (Bearer API Key): https://rugpull.bigde.live/mcp
-- GitHub Repository: https://github.com/Yoggurin/mcp-rugpull-sentinel
+- GitHub Repository: https://github.com/bigde-live/mcp-rugpull-sentinel
 - GitHub Marketplace Action: https://github.com/marketplace/actions/mcp-rug-pull-sentinel
