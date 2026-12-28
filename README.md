@@ -1,6 +1,6 @@
 # MCP Rug-Pull Sentinel (`mcp-rugpull-sentinel`)
 
-[![AgentTrustLabs Verified](https://agenttrustlabs.com/api/v1/badge/rugpull-bigde-live-mcp.svg)](https://agenttrustlabs.com/verify/rugpull-bigde-live-mcp)
+[![AgentTrustLabs Verified](https://agenttrustlabs.com/badge/rugpull-bigde-live-mcp.svg)](https://agenttrustlabs.com/verify/rugpull-bigde-live-mcp)
 [![Live Scanner](https://img.shields.io/badge/Live_Scanner-rugpull.bigde.live-0f172a)](https://rugpull.bigde.live)
 [![MCP Trust Registry](https://img.shields.io/badge/Registry-AgentTrustLabs_(667%2B_Servers)-10b981)](https://agenttrustlabs.com)
 
