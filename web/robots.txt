@@ -1,3 +1,9 @@
 User-agent: *
 Allow: /
+Disallow: /mcp$
+Disallow: /mcp/
+Disallow: /api/
+Disallow: /v1/
+Disallow: /internal/
+
 Sitemap: https://rugpull.bigde.live/sitemap.xml
